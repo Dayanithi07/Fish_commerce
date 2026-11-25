@@ -116,6 +116,20 @@ export function AuthProvider({ children }) {
       } catch (err) {
         console.warn('[AuthContext] Profile fetch warning:', err)
       }
+
+      // Auto-claim pending admin invitation on login
+      if (dbReached && role === 'customer') {
+        try {
+          const { data: claimResult } = await supabase.rpc('check_and_claim_admin_invite')
+          if (claimResult?.claimed === true) {
+            role = 'admin'
+            console.info('[AuthContext] Admin invitation auto-claimed for', email)
+          }
+        } catch (claimErr) {
+          // Non-critical: RPC might not exist yet if migration not applied
+          console.warn('[AuthContext] check_and_claim_admin_invite not available:', claimErr.message)
+        }
+      }
     }
 
     // Only if DB was unreachable, check localStorage custom_admins as offline fallback
@@ -479,7 +493,12 @@ export function AuthProvider({ children }) {
   }, [])
 
   /**
-   * Feature: Invite a new administrator by email with secure setup link
+   * Feature: Invite a new administrator by email with secure setup link.
+   * Uses invite_or_promote_admin RPC which atomically:
+   *   - If the email already has a profiles row -> promotes directly to admin
+   *   - Otherwise -> records a pending invitation in admin_invitations
+   * Sends a branded email via /api/send-email (never signInWithOtp,
+   * which would sign out the current admin's session).
    */
   const inviteAdmin = useCallback(
     async ({ name, email }) => {
@@ -490,61 +509,103 @@ export function AuthProvider({ children }) {
         return { ok: false, error: { message: 'Admin name and email address are required.' } }
       }
 
-      // Check duplicate
-      const current = readJSON('custom_admins', [])
-      if (
-        current.some((a) => a.email.toLowerCase() === trimmedEmail) ||
-        ADMIN_EMAILS.includes(trimmedEmail)
-      ) {
-        return { ok: false, error: { message: 'An administrator with this email already exists.' } }
+      // Check duplicate against hardcoded admins
+      if (ADMIN_EMAILS.includes(trimmedEmail)) {
+        return { ok: false, error: { message: 'This email is already a system administrator.' } }
       }
 
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://fish-commerce-omega.vercel.app'
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vp-aquarium.vercel.app'
       const inviteLink = `${origin}/auth?setup=admin&email=${encodeURIComponent(trimmedEmail)}&name=${encodeURIComponent(trimmedName)}`
+
+      let wasPromoted = false
+
+      // 1. Call the SECURITY DEFINER RPC to record/promote in the DB
+      if (isSupabaseConfigured) {
+        try {
+          const { data: rpcResult, error: rpcError } = await supabase.rpc('invite_or_promote_admin', {
+            p_email: trimmedEmail,
+            p_name: trimmedName,
+          })
+
+          if (rpcError) {
+            console.error('[inviteAdmin] RPC error:', rpcError.message)
+            return {
+              ok: false,
+              error: { message: rpcError.message || 'Failed to record admin invitation in database.' },
+            }
+          }
+
+          wasPromoted = rpcResult?.promoted === true
+        } catch (err) {
+          console.error('[inviteAdmin] RPC exception:', err)
+          return {
+            ok: false,
+            error: { message: 'Network error while recording invitation. Please try again.' },
+          }
+        }
+      }
 
       const newAdminRecord = {
         id: 'admin_' + Date.now(),
         name: trimmedName,
         email: trimmedEmail,
         role: 'admin',
-        status: 'invited',
+        status: wasPromoted ? 'active' : 'invited',
         invitedAt: new Date().toISOString(),
       }
 
-      const updated = [newAdminRecord, ...current.filter((a) => !ADMIN_EMAILS.includes(a.email.toLowerCase()))]
+      // Update local cache
+      const current = readJSON('custom_admins', [])
+      const updated = [
+        newAdminRecord,
+        ...current.filter(
+          (a) => a.email.toLowerCase() !== trimmedEmail && !ADMIN_EMAILS.includes(a.email.toLowerCase())
+        ),
+      ]
       writeJSON('custom_admins', updated)
       setRegisteredAdmins(updated)
 
-      // Record pending invitation in Supabase admin_invitations table
-      if (isSupabaseConfigured) {
-        try {
-          await supabase.from('admin_invitations').upsert(
-            { name: trimmedName, email: trimmedEmail, status: 'invited' },
-            { onConflict: 'email' }
-          )
-        } catch (err) {
-          console.warn('[inviteAdmin] DB upsert warning:', err)
-        }
+      // 2. Send invitation email via /api/send-email (does NOT affect current admin session)
+      try {
+        const emailHtml = `<!DOCTYPE html><html><head><meta charset="utf-8" /></head>
+<body style="font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;margin:0;padding:24px;color:#0f172a;">
+<div style="max-width:540px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(15,23,42,.06);border:1px solid #e2e8f0;">
+<div style="background:linear-gradient(135deg,#0f172a,#0284c7);padding:32px 28px;text-align:center;">
+<h1 style="color:#fff;margin:0;font-size:22px;font-weight:800;">VP Aquarium</h1>
+<p style="color:rgba(255,255,255,.8);margin:8px 0 0;font-size:13px;">Store Administration Invitation</p></div>
+<div style="padding:28px;">
+<h2 style="color:#0f172a;margin-top:0;font-size:18px;">You've been invited as an Administrator</h2>
+<p style="color:#475569;line-height:1.6;font-size:14px;">Hi <strong>${trimmedName}</strong>,<br/><br/>${wasPromoted
+  ? 'Your account has been upgraded to <strong>Store Administrator</strong>. You can now access the admin portal by signing into VP Aquarium with your existing credentials.'
+  : 'You have been invited to join <strong>VP Aquarium</strong> as a Store Administrator. Click the button below to set up your admin credentials and access the management portal.'
+}</p>
+<div style="text-align:center;margin:28px 0;">
+<a href="${inviteLink}" style="display:inline-block;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;text-decoration:none;padding:14px 36px;border-radius:10px;font-weight:700;font-size:15px;">${wasPromoted ? 'Open Admin Portal' : 'Set Up Your Admin Account'}</a></div>
+<p style="color:#94a3b8;font-size:12px;margin-top:20px;text-align:center;">If you didn't expect this invitation, you can safely ignore this email.</p></div>
+<div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 28px;text-align:center;font-size:11px;color:#94a3b8;">VP Aquarium — Healthy, Hand-Raised Aquatic Companions</div></div></body></html>`
 
-        // Send invitation email via Supabase Auth OTP — works for ANY email address
-        try {
-          const { error: otpError } = await supabase.auth.signInWithOtp({
-            email: trimmedEmail,
-            options: {
-              emailRedirectTo: inviteLink,
-              shouldCreateUser: true,
-              data: { full_name: trimmedName, role: 'admin', is_admin_invite: true },
-            },
-          })
-          if (otpError) {
-            console.warn('[inviteAdmin] Supabase OTP warning:', otpError.message)
-          }
-        } catch (err) {
-          console.warn('[inviteAdmin] Supabase OTP exception:', err)
-        }
+        await fetch('/api/send-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: trimmedEmail,
+            subject: wasPromoted
+              ? "You're now an Administrator — VP Aquarium"
+              : 'Admin Invitation — VP Aquarium',
+            html: emailHtml,
+          }),
+        })
+      } catch (emailErr) {
+        console.warn('[inviteAdmin] Email dispatch warning:', emailErr)
+        // Non-blocking: invitation is recorded in DB even if email fails
       }
 
-            return { ok: true, admin: newAdminRecord, inviteLink }
+      return {
+        ok: true,
+        admin: newAdminRecord,
+        inviteLink,
+        promoted: wasPromoted,
+      }
     },
     []
   )
@@ -603,39 +664,38 @@ export function AuthProvider({ children }) {
             })
           }
 
-          // Ensure role is 'admin' in profiles table
-          let profileWriteError = null
-          const authUserId = updatedAuthUser?.user?.id
-          if (authUserId) {
-            const { error: upsertErr } = await supabase.from('profiles').upsert({
-              id: authUserId,
-              name: updatedAdminRecord.name,
-              email: trimmedEmail,
-              role: 'admin',
-              status: 'active',
-            }, { onConflict: 'id' })
-            profileWriteError = upsertErr
-          } else {
-            const { error: updateErr } = await supabase.from('profiles')
-              .update({ role: 'admin', status: 'active', name: updatedAdminRecord.name })
-              .eq('email', trimmedEmail)
-            profileWriteError = updateErr
-          }
-
-          if (profileWriteError) {
-            return {
-              ok: false,
-              error: {
-                code: 'PROFILE_UPDATE_FAILED',
-                message: `Failed to persist administrator role: ${profileWriteError.message}`,
-              },
+          // Use SECURITY DEFINER RPC to claim invitation and promote to admin
+          // This bypasses the RLS restriction that prevents customers from changing their own role
+          try {
+            const { data: claimResult, error: claimErr } = await supabase.rpc('check_and_claim_admin_invite')
+            if (claimErr) {
+              console.warn('[completeAdminSetup] claim RPC error:', claimErr.message)
             }
+            if (!claimResult?.claimed) {
+              // Fallback: try direct profile update (works if admin ran invite_or_promote_admin)
+              const authUserId = updatedAuthUser?.user?.id
+              if (authUserId) {
+                await supabase.from('profiles').upsert({
+                  id: authUserId,
+                  name: updatedAdminRecord.name,
+                  email: trimmedEmail,
+                  role: 'admin',
+                  status: 'active',
+                }, { onConflict: 'id' })
+              }
+            }
+          } catch (claimEx) {
+            console.warn('[completeAdminSetup] claim exception:', claimEx)
           }
 
-          // Mark invitation as active only after profile role has persisted
-          await supabase.from('admin_invitations')
-            .update({ status: 'active' })
-            .eq('email', trimmedEmail)
+          // Mark invitation as active
+          try {
+            await supabase.from('admin_invitations')
+              .update({ status: 'active' })
+              .eq('email', trimmedEmail)
+          } catch (_) {
+            // Non-critical — the RPC already handles this
+          }
 
           // Sign in with the new password to establish a fresh JWT session
           const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({

@@ -99,8 +99,14 @@ export default function AdminSettings() {
       }
 
       setLastInviteLink(res.inviteLink)
-      showToast(`Invitation sent to ${newAdmin.email}!`, { type: 'success' })
+      if (res.promoted) {
+        showToast(`${newAdmin.name} was already a customer — directly promoted to Admin!`, { type: 'success' })
+      } else {
+        showToast(`Invitation sent to ${newAdmin.email}! Share the setup link below.`, { type: 'success' })
+      }
       setNewAdmin({ name: '', email: '' })
+      // Refresh admin list from DB
+      if (fetchAdminsFromDB) fetchAdminsFromDB()
     } finally {
       setInvitingAdmin(false)
     }
