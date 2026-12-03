@@ -29,7 +29,7 @@ export default function ProductDetail() {
   const cartItem = items.find((it) => it.productId === product.id)
   const cartQty = cartItem?.quantity || 0
 
-  const handlePlaceOrder = () => {
+  const handleBuyNow = () => {
     // When purchasing directly from product page, check out this product ALONE!
     const checkoutQuantity = cartQty > 0 ? cartQty : 1
     navigate('/checkout', {
@@ -98,7 +98,7 @@ export default function ProductDetail() {
                 onClick={() => addToCart(product.id, 1)}
                 className="btn-primary btn-add-large"
               >
-                {product.stock <= 0 ? 'Out of Stock' : '+ Add to Cart'}
+                {product.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
               </button>
             ) : (
               <div className="detail-qty-stepper">
@@ -126,11 +126,12 @@ export default function ProductDetail() {
             <button
               type="button"
               disabled={!product.isAvailable || product.stock <= 0}
-              onClick={handlePlaceOrder}
-              className="btn-place-order-large"
+              className="btn-buy-now-large"
+              aria-label="Buy now"
+              onClick={handleBuyNow}
             >
               <Zap size={16} strokeWidth={2} style={{ marginRight: '6px' }} />
-              <span>Place Order</span>
+              <span>Buy Now</span>
             </button>
           </div>
         </div>

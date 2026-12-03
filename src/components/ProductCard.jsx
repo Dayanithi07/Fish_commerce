@@ -1,15 +1,28 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../utils/money.js'
 import { useCart } from '../context/CartContext.jsx'
 import './ProductCard.css'
 
 export default function ProductCard({ product }) {
+  const navigate = useNavigate()
   const { items, addToCart, updateQuantity } = useCart()
 
   if (!product) return null
 
   const cartItem = items.find((it) => it.productId === product.id)
   const cartQty = cartItem?.quantity || 0
+  const canPurchase = product.isAvailable && product.stock > 0
+
+  const handleBuyNow = () => {
+    navigate('/checkout', {
+      state: {
+        directItem: {
+          product,
+          quantity: cartQty || 1,
+        },
+      },
+    })
+  }
 
   return (
     <div className="product-card">
@@ -30,37 +43,47 @@ export default function ProductCard({ product }) {
         </h3>
         <p className="product-price">{formatPrice(product.price)}</p>
 
-        {cartQty === 0 ? (
+        <div className="product-card-actions">
+          {cartQty === 0 ? (
+            <button
+              type="button"
+              disabled={!canPurchase}
+              onClick={() => addToCart(product.id, 1)}
+              className="btn-primary btn-add-card"
+            >
+              {product.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
+            </button>
+          ) : (
+            <div className="card-qty-stepper">
+              <button
+                type="button"
+                className="btn-stepper-btn"
+                onClick={() => updateQuantity(product.id, cartQty - 1)}
+                aria-label="Decrease quantity"
+              >
+                −
+              </button>
+              <span className="stepper-qty-val">{cartQty}</span>
+              <button
+                type="button"
+                className="btn-stepper-btn"
+                disabled={cartQty >= product.stock}
+                onClick={() => updateQuantity(product.id, cartQty + 1)}
+                aria-label="Increase quantity"
+              >
+                +
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            disabled={!product.isAvailable || product.stock <= 0}
-            onClick={() => addToCart(product.id, 1)}
-            className="btn-primary btn-add-card"
+            disabled={!canPurchase}
+            onClick={handleBuyNow}
+            className="btn-buy-now-card"
           >
-            {product.stock <= 0 ? 'Out of Stock' : '+ Add'}
+            Buy Now
           </button>
-        ) : (
-          <div className="card-qty-stepper">
-            <button
-              type="button"
-              className="btn-stepper-btn"
-              onClick={() => updateQuantity(product.id, cartQty - 1)}
-              aria-label="Decrease quantity"
-            >
-              −
-            </button>
-            <span className="stepper-qty-val">{cartQty}</span>
-            <button
-              type="button"
-              className="btn-stepper-btn"
-              disabled={cartQty >= product.stock}
-              onClick={() => updateQuantity(product.id, cartQty + 1)}
-              aria-label="Increase quantity"
-            >
-              +
-            </button>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   )

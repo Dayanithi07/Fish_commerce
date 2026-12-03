@@ -157,7 +157,7 @@
   white-space: nowrap;
 }
 
-.btn-place-order-large {
+.btn-buy-now-large {
   flex: 1;
   min-width: 0;
   padding: 12px 16px;
@@ -177,13 +177,13 @@
   min-height: 48px;
 }
 
-.btn-place-order-large:hover {
+.btn-buy-now-large:hover {
   background: #047857;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(5, 150, 105, 0.35);
 }
 
-.btn-place-order-large:disabled {
+.btn-buy-now-large:disabled {
   background: #d8d3e0;
   cursor: not-allowed;
   opacity: 0.6;
@@ -197,7 +197,7 @@
     gap: 8px;
   }
   .btn-add-large,
-  .btn-place-order-large {
+  .btn-buy-now-large {
     padding: 10px 8px;
     font-size: 13px;
     min-height: 44px;
