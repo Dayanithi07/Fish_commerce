@@ -37,7 +37,7 @@ export default function ProductCard({ product }) {
             onClick={() => addToCart(product.id, 1)}
             className="btn-primary btn-add-card"
           >
-            {product.stock <= 0 ? 'Out of Stock' : '+ Add'}
+            {product.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
           </button>
         ) : (
           <div className="card-qty-stepper">
