@@ -45,3 +45,4 @@ ehthumbs.db
 *.db-shm
 *.db-wal
 *Zone.Identifier*
+docs/wsl-brain-artifacts/
